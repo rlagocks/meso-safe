@@ -642,6 +642,16 @@ html{overflow-x:hidden}
     <div class="acts"><button class="btn" type="button" id="dClose">취소</button><button class="btn dark" type="submit" id="dSave">저장</button></div>
   </form>
 </dialog>
+<dialog class="edlg" id="kDlg" aria-labelledby="kTitle">
+  <form id="kForm" novalidate>
+    <h2 id="kTitle">보스 처치</h2>
+    <p class="small sub">이번에 나온 아이템이 있으면 눌러서 골라 주세요 (여러 개 가능). 아무것도 안 나왔으면 그냥 확인을 누르면 결정석만 체크돼요.</p>
+    <div class="igrid" id="kGrid" role="listbox" aria-multiselectable="true" aria-label="나온 아이템"></div>
+    <div class="f" id="kItemBox" hidden><label for="kItem">직접 적는 아이템 이름</label><input id="kItem" maxlength="40" autocomplete="off" placeholder="예: 몽환의 벨트"></div>
+    <div class="gerr" id="kErr" role="alert"></div>
+    <div class="acts"><button class="btn" type="button" id="kClose">취소</button><button class="btn dark" type="submit" id="kSave">확인 · 결정석만 체크</button></div>
+  </form>
+</dialog>
 <dialog class="edlg" id="cDlg" aria-labelledby="cTitle">
   <form id="cForm" novalidate>
     <h2 id="cTitle">캐릭터 추가</h2>
@@ -1389,10 +1399,28 @@ E.wkList.onclick=e=>{if(e.target.closest('#wkAddChar'))return openAddChar();if(e
   const it=e.target.closest('[data-item]');if(it){const b=bosses[wkSel];if(b)openDropFor(b,it.dataset.item);return}
   const btn=e.target.closest('.wkb');if(!btn)return;const b=bosses[+btn.dataset.i];if(!b)return;const ws=periodStart(b);
   const ex=entries.find(x=>x.kind==='in'&&x.bossN===b.name&&(x.bossC||'')===(b.char||'')&&x.date>=ws),who=b.char?b.char+' ':'';
-  wkSel=ex?(wkSel===+btn.dataset.i?null:wkSel):+btn.dataset.i;
+  wkSel=null;
+  // 잡은 보스를 다시 누르면 체크 풀기, 안 잡은 보스를 누르면 "나온 아이템" 창
   try{if(ex){store.remove(ex.id);toast(who+b.name+' 체크를 풀고 기록을 지웠어요',{id:ex.id,rest:body(ex)})}
-    else{const id=newId();justId=id;setTimeout(()=>{if(justId===id)justId=null},1500);
-      wkPop=+btn.dataset.i;put(id,{kind:'in',date:today(),hunt:0,boss:b.amount,frag:0,bossN:b.name,...(b.char?{bossC:b.char}:{}),memo:b.name+(b.char?' · '+b.char:'')+(b.cycle==='m'?' (월간 보스)':' (주간 보스)'),at:Date.now()});toast(who+b.name+' 처치! +'+fmt(b.amount),{ids:[id]})}}catch(err){}};
+    else openKill(+btn.dataset.i)}catch(err){}};
+// 보스 처치 창: 나온 아이템을 그림에서 고르면 판매 대기로, 안 나왔으면 확인 → 결정석만 체크
+let kIdx=null,kSel=new Set();
+function kDraw(){const b=bosses[kIdx];if(!b)return;
+  const list=b.boss&&DROPS[b.boss]?valuable(b.diff&&DROPS[b.boss][b.diff]?DROPS[b.boss][b.diff]:[...new Set(Object.values(DROPS[b.boss]).flat())]):[];
+  setHTML(E.kGrid,list.map(n=>`<button type="button" class="itile${kSel.has(n)?' on':''}" data-n="${esc(n)}" role="option" aria-selected="${kSel.has(n)}">${itemIcon(n)}<span>${esc(n)}</span></button>`).join('')+
+    `<button type="button" class="itile custom${kSel.has('\u0003')?' on':''}" data-n="\u0003" role="option" aria-selected="${kSel.has('\u0003')}"><span class="ph" aria-hidden="true">✏️</span><span>직접 입력</span></button>`);
+  E.kItemBox.hidden=!kSel.has('\u0003');
+  const n=kSel.size;setText(E.kSave,n?'처치 + 아이템 '+n+'개':'확인 · 결정석만 체크')}
+function openKill(i){const b=bosses[i];if(!b)return;kIdx=i;kSel=new Set();E.kItem.value='';setText(E.kErr,'');
+  setText(E.kTitle,(b.char?b.char+' · ':'')+b.name+' 처치 +'+short(b.amount));kDraw();E.kDlg.showModal()}
+E.kGrid.onclick=e=>{const t=e.target.closest('.itile');if(!t)return;const n=t.dataset.n;kSel.has(n)?kSel.delete(n):kSel.add(n);setText(E.kErr,'');kDraw();if(n==='\u0003'&&kSel.has(n))E.kItem.focus()};
+E.kClose.onclick=()=>E.kDlg.close();
+E.kForm.addEventListener('submit',ev=>{ev.preventDefault();const b=bosses[kIdx];if(!b)return E.kDlg.close();
+  const items=[...kSel].filter(n=>n!=='\u0003');if(kSel.has('\u0003')){const t=E.kItem.value.trim().slice(0,40);if(!t)return setText(E.kErr,'직접 적는 아이템 이름을 적어 주세요.');items.push(t)}
+  try{const id=newId(),ids=[id],who=b.char?b.char+' ':'';justId=id;setTimeout(()=>{if(justId===id)justId=null},1500);wkPop=kIdx;
+    put(id,{kind:'in',date:today(),hunt:0,boss:b.amount,frag:0,bossN:b.name,...(b.char?{bossC:b.char}:{}),memo:b.name+(b.char?' · '+b.char:'')+(b.cycle==='m'?' (월간 보스)':' (주간 보스)'),at:Date.now()});
+    for(const item of items){const d=newId();ids.push(d);put(d,{kind:'drop',item,dropBoss:b.name,dropChar:b.char||'',date:today(),memo:'',at:Date.now()})}
+    E.kDlg.close();toast(who+b.name+' 처치! +'+fmt(b.amount)+(items.length?' · '+items.join(', ')+' 판매 대기':''),{ids})}catch(err){setText(E.kErr,'저장하지 못했어요. 다시 시도해 주세요.')}});
 // 메이플포인트 서랍
 const MP_UI={charge:{mp:'받은 메포',d:'넥슨캐시로 메이플포인트를 충전했을 때 적어요. 쓴 돈(원)을 같이 적으면 이번 달 현금 충전이 보여요.',won:1,btn:'충전 기록하기'},
   event:{mp:'받은 메포',d:'이벤트 보상, 페이백 등으로 받은 메이플포인트예요.',btn:'적립 기록하기'},
