@@ -370,6 +370,8 @@ html{overflow-x:hidden}
 .igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;max-height:260px;overflow:auto;margin:-4px 0 12px;padding:2px}
 .itile{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;min-height:84px;border:2px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);cursor:pointer;font:inherit;font-size:12px;line-height:1.25;text-align:center}
 .itile img,.itile .ph{width:32px;height:32px;image-rendering:pixelated;flex:none}.itile .ph{display:grid;place-items:center;font-size:22px;border-radius:8px;background:var(--soft)}
+.ksrow{display:grid;gap:6px;padding:10px 0;border-top:1px dashed var(--line)}.ksn{display:flex;align-items:center;gap:8px}.ksn img,.ksn .ph{width:28px;height:28px}.ksrow .chips{margin:0}.ksp{font-size:16px;min-height:44px;width:100%;padding:8px 12px;border:2px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
+.ksum{margin:10px 0 4px;padding:10px 12px;border-radius:12px;background:var(--box);font-size:14px}
 .itile.on{border-color:var(--lid);background:var(--box);box-shadow:0 0 0 2px var(--lid) inset}.itile.custom{border-style:dashed}
 .igrid .empty{grid-column:1/-1;padding:12px;text-align:center}
 .dpick{min-height:44px;display:flex;align-items:center;gap:8px;padding:6px 10px;border:2px solid var(--line);border-radius:12px;font-weight:700;font-size:14px;overflow:hidden}.dpick img,.dpick .ph{width:28px;height:28px;flex:none;font-size:18px}
@@ -648,6 +650,8 @@ html{overflow-x:hidden}
     <p class="small sub">이번에 나온 아이템이 있으면 눌러서 골라 주세요 (여러 개 가능). 아무것도 안 나왔으면 그냥 확인을 누르면 결정석만 체크돼요.</p>
     <div class="igrid" id="kGrid" role="listbox" aria-multiselectable="true" aria-label="나온 아이템"></div>
     <div class="f" id="kItemBox" hidden><label for="kItem">직접 적는 아이템 이름</label><input id="kItem" maxlength="40" autocomplete="off" placeholder="예: 몽환의 벨트"></div>
+    <div id="kSold"></div>
+    <div class="ksum" id="kSumBox"></div>
     <div class="gerr" id="kErr" role="alert"></div>
     <div class="acts"><button class="btn" type="button" id="kClose">취소</button><button class="btn dark" type="submit" id="kSave">확인 · 결정석만 체크</button></div>
   </form>
@@ -1030,7 +1034,7 @@ function nowCalc(){if(hMode!=='calc')return;const v=parse(E.iNow.value),h=E.hNow
   h.textContent=fmt(v)+' − 냉장고 '+fmt(bal)+' = 오늘 사냥 +'+fmt(d);h.className='hint ok';
   E.iHunt.value=d?mesoTxt(d):'';commaize(E.iHunt);live(E.iHunt,'hHunt');sumIn();timeHint()}
 // 오늘 하루 수익 (사냥·보스·판매 합계)
-function todayLine(){const td=today();let hu=0,bo=0,sa=0,f=0,fu=0;for(const e of entries)if(e.kind==='in'&&e.date===td){hu+=e.hunt||0;bo+=e.boss||0;sa+=(e.sale||0)-(e.fee||0);f+=e.frag||0;fu+=e.fragU||0}
+function todayLine(){const td=today();let hu=0,bo=0,sa=0,f=0,fu=0;for(const e of entries)if(e.kind==='in'&&e.date===td){hu+=e.hunt||0;bo+=e.boss||0;sa+=e.sale||0;f+=e.frag||0;fu+=e.fragU||0}
   const tot=hu+bo+sa,sgn=n=>(n>0?'+':n<0?'−':'')+Math.abs(n).toLocaleString();
   setHTML(E.todaySum,`<span>오늘 수익</span><b class="${tot<0?'m':''}">${tot>0?'+':''}${esc(fmt(tot))}</b><span class="small">${['사냥 '+short(hu),'보스 '+short(bo),...(sa?['판매 '+short(sa)]:[]),...(f||fu?['조각 '+sgn(f)+(fu?' (교환 불가 '+sgn(fu)+')':'')]:[])].map(esc).join(' · ')}</span>`)}
 E.hMode.onclick=e=>{const b=e.target.closest('button');if(b)setHMode(b.dataset.m)};
@@ -1403,24 +1407,50 @@ E.wkList.onclick=e=>{if(e.target.closest('#wkAddChar'))return openAddChar();if(e
   // 잡은 보스를 다시 누르면 체크 풀기, 안 잡은 보스를 누르면 "나온 아이템" 창
   try{if(ex){store.remove(ex.id);toast(who+b.name+' 체크를 풀고 기록을 지웠어요',{id:ex.id,rest:body(ex)})}
     else openKill(+btn.dataset.i)}catch(err){}};
-// 보스 처치 창: 나온 아이템을 그림에서 고르면 판매 대기로, 안 나왔으면 확인 → 결정석만 체크
-let kIdx=null,kSel=new Set();
+// 보스 처치 창: 나온 아이템을 그림에서 고르고, 팔았으면 가격을 적어 결정석과 합쳐 수익으로. 안 팔았으면 판매 대기. 안 나왔으면 확인 → 결정석만
+let kIdx=null,kSel=new Set(),kSt={};
+const kName=n=>n==='\u0003'?E.kItem.value.trim().slice(0,40):n;
 function kDraw(){const b=bosses[kIdx];if(!b)return;
   const list=b.boss&&DROPS[b.boss]?valuable(b.diff&&DROPS[b.boss][b.diff]?DROPS[b.boss][b.diff]:[...new Set(Object.values(DROPS[b.boss]).flat())]):[];
   setHTML(E.kGrid,list.map(n=>`<button type="button" class="itile${kSel.has(n)?' on':''}" data-n="${esc(n)}" role="option" aria-selected="${kSel.has(n)}">${itemIcon(n)}<span>${esc(n)}</span></button>`).join('')+
     `<button type="button" class="itile custom${kSel.has('\u0003')?' on':''}" data-n="\u0003" role="option" aria-selected="${kSel.has('\u0003')}"><span class="ph" aria-hidden="true">✏️</span><span>직접 입력</span></button>`);
   E.kItemBox.hidden=!kSel.has('\u0003');
-  const n=kSel.size;setText(E.kSave,n?'처치 + 아이템 '+n+'개':'확인 · 결정석만 체크')}
-function openKill(i){const b=bosses[i];if(!b)return;kIdx=i;kSel=new Set();E.kItem.value='';setText(E.kErr,'');
+  // 고른 아이템마다: 팔았어요(경매장 판매 가격) / 아직 안 팔았어요
+  setHTML(E.kSold,[...kSel].map(n=>{const s=kSt[n]||(kSt[n]={sold:!isRingBox(n),price:''}),ring=isRingBox(n),last=n==='\u0003'?0:lastSold(n);
+    return `<div class="ksrow" data-n="${esc(n)}"><div class="ksn">${n==='\u0003'?'<span class="ph" aria-hidden="true">✏️</span>':itemIcon(n)}<b>${esc(n==='\u0003'?(kName(n)||'직접 입력'):n)}</b></div>`+
+      (ring?'<div class="small">반지 상자는 열어 본 뒤 판매 대기에서 정리해요</div>':
+      `<div class="chips" role="group"><button type="button" class="chip${s.sold?' on':''}" data-k="sold" aria-pressed="${s.sold}">팔았어요</button><button type="button" class="chip${s.sold?'':' on'}" data-k="wait" aria-pressed="${!s.sold}">아직 안 팔았어요</button></div>`+
+      (s.sold?`<input class="ksp" inputmode="text" autocomplete="off" placeholder="경매장 판매 가격${last?' (지난번 '+esc(short(last))+')':' 예: 5억'}" value="${esc(s.price)}">`:''))+'</div>'}).join(''));
+  kSum()}
+// 결정석 + 판 아이템(수수료 뺀 받은 메소) 합계
+function kCalc(){const b=bosses[kIdx],r=feeRate(prefs.mvp,false);let net=0,list=0,fee=0,bad=null;const sold=[],wait=[];
+  for(const n of kSel){const nm=kName(n),s=kSt[n]||{};if(!nm)continue;
+    if(isRingBox(n)||!s.sold){wait.push(nm);continue}
+    const v=parse(s.price);if(!s.price.trim()||isNaN(v)||v<=0){bad=bad||nm;continue}
+    const f=Math.round(v*r);list+=v;fee+=f;net+=v-f;sold.push(nm)}
+  return{boss:b?b.amount:0,net,list,fee,sold,wait,bad,r}}
+function kSum(){const c=kCalc(),n=kSel.size;
+  setHTML(E.kSumBox,c.sold.length?`결정석 <b>${esc(short(c.boss))}</b> + 아이템 <b>${esc(fmt(c.net))}</b> <span class="small">(수수료 ${Math.round(c.r*100)}% 뺌)</span> = <b>${esc(fmt(c.boss+c.net))}</b>`:'결정석 <b>'+esc(short(c.boss))+'</b>');
+  const mk=[...kSel].some(x=>!isRingBox(x)&&kSt[x]&&kSt[x].sold);setText(E.kSave,!n?'확인 · 결정석만 체크':mk?'처치 + 판매 '+short(c.boss+c.net)+' 넣기':'처치 + 판매 대기 '+n+'개')}
+function openKill(i){const b=bosses[i];if(!b)return;kIdx=i;kSel=new Set();kSt={};E.kItem.value='';setText(E.kErr,'');
   setText(E.kTitle,(b.char?b.char+' · ':'')+b.name+' 처치 +'+short(b.amount));kDraw();E.kDlg.showModal()}
 E.kGrid.onclick=e=>{const t=e.target.closest('.itile');if(!t)return;const n=t.dataset.n;kSel.has(n)?kSel.delete(n):kSel.add(n);setText(E.kErr,'');kDraw();if(n==='\u0003'&&kSel.has(n))E.kItem.focus()};
+E.kSold.onclick=e=>{const c=e.target.closest('.chip');if(!c)return;const n=c.closest('.ksrow').dataset.n;kSt[n].sold=c.dataset.k==='sold';kDraw();if(kSt[n].sold){const i=[...E.kSold.querySelectorAll('.ksrow')].find(r=>r.dataset.n===n)?.querySelector('.ksp');if(i)i.focus()}};
+E.kSold.oninput=e=>{const i=e.target.closest('.ksp');if(!i)return;kSt[i.closest('.ksrow').dataset.n].price=i.value;setText(E.kErr,'');kSum()};
+E.kItem.oninput=()=>{const r=[...E.kSold.querySelectorAll('.ksrow')].find(x=>x.dataset.n==='\u0003');if(r)setText(r.querySelector('b'),E.kItem.value.trim()||'직접 입력');kSum()};
 E.kClose.onclick=()=>E.kDlg.close();
 E.kForm.addEventListener('submit',ev=>{ev.preventDefault();const b=bosses[kIdx];if(!b)return E.kDlg.close();
-  const items=[...kSel].filter(n=>n!=='\u0003');if(kSel.has('\u0003')){const t=E.kItem.value.trim().slice(0,40);if(!t)return setText(E.kErr,'직접 적는 아이템 이름을 적어 주세요.');items.push(t)}
+  if(kSel.has('\u0003')&&!kName('\u0003'))return setText(E.kErr,'직접 적는 아이템 이름을 적어 주세요.');
+  const c=kCalc();if(c.bad)return setText(E.kErr,c.bad+'의 경매장 판매 가격을 적어 주세요. 예: 5억 (안 팔았으면 "아직 안 팔았어요")');
   try{const id=newId(),ids=[id],who=b.char?b.char+' ':'';justId=id;setTimeout(()=>{if(justId===id)justId=null},1500);wkPop=kIdx;
-    put(id,{kind:'in',date:today(),hunt:0,boss:b.amount,frag:0,bossN:b.name,...(b.char?{bossC:b.char}:{}),memo:b.name+(b.char?' · '+b.char:'')+(b.cycle==='m'?' (월간 보스)':' (주간 보스)'),at:Date.now()});
-    for(const item of items){const d=newId();ids.push(d);put(d,{kind:'drop',item,dropBoss:b.name,dropChar:b.char||'',date:today(),memo:'',at:Date.now()})}
-    E.kDlg.close();toast(who+b.name+' 처치! +'+fmt(b.amount)+(items.length?' · '+items.join(', ')+' 판매 대기':''),{ids})}catch(err){setText(E.kErr,'저장하지 못했어요. 다시 시도해 주세요.')}});
+    // 판 아이템은 결정석과 한 기록으로: 보스 수익 + 아이템 판매 수익
+    put(id,{kind:'in',date:today(),hunt:0,boss:b.amount,frag:0,bossN:b.name,...(b.char?{bossC:b.char}:{}),
+      ...(c.sold.length?{sale:c.net,list:c.list,fee:c.fee,item:c.sold.join(', ').slice(0,40),dropBoss:b.name,...(b.char?{dropChar:b.char}:{})}:{}),
+      memo:b.name+(b.char?' · '+b.char:'')+(b.cycle==='m'?' (월간 보스)':' (주간 보스)')+(c.sold.length>1?' · 판매: '+c.sold.join(', '):''),at:Date.now()});
+    for(const item of c.wait){const d=newId();ids.push(d);put(d,{kind:'drop',item,dropBoss:b.name,dropChar:b.char||'',date:today(),memo:'',at:Date.now()})}
+    E.kDlg.close();
+    toast(who+b.name+' 처치! '+(c.sold.length?'결정석 +'+short(b.amount)+' + 아이템 +'+fmt(c.net)+' = +'+fmt(b.amount+c.net):'+'+fmt(b.amount))+(c.wait.length?' · '+c.wait.join(', ')+' 판매 대기':''),{ids})}
+  catch(err){setText(E.kErr,'저장하지 못했어요. 다시 시도해 주세요.')}});
 // 메이플포인트 서랍
 const MP_UI={charge:{mp:'받은 메포',d:'넥슨캐시로 메이플포인트를 충전했을 때 적어요. 쓴 돈(원)을 같이 적으면 이번 달 현금 충전이 보여요.',won:1,btn:'충전 기록하기'},
   event:{mp:'받은 메포',d:'이벤트 보상, 페이백 등으로 받은 메이플포인트예요.',btn:'적립 기록하기'},
